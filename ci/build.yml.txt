@@ -1,0 +1,72 @@
+name: Build Younes APK
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'younes/**'
+      - '.github/workflows/build-younes.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Decrypt signing key
+        env:
+          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
+        run: |
+          set -e
+          test -n "$KEYSTORE_PASS"
+          mkdir -p signing
+          printf '%s' "$KEYSTORE_PASS" | openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in signing/keystore.jks.enc -out signing/keystore.jks -pass stdin
+          ls -l signing/keystore.jks
+
+      - name: Apply Younes resources
+        run: |
+          set -e
+          cp -r younes/res/. app/src/main/res/
+          cp younes/strings.xml app/src/main/res/values/strings.xml
+          sed -i 's/com\.reda\.englishgrade1/com.reda.younes/g' app/build.gradle app/src/main/AndroidManifest.xml
+          sed -i 's#https://reda-hello-school.github.io/english-grade-1/#https://reda-hello-school.github.io/younes/#' app/src/main/AndroidManifest.xml
+          sed -i 's/versionCode 2/versionCode 1/' app/build.gradle
+          sed -i 's/versionName "1.1"/versionName "1.0"/' app/build.gradle
+          grep -n 'DEFAULT_URL' -A1 app/src/main/AndroidManifest.xml | head -5
+          grep -n 'applicationId\|namespace\|versionName' app/build.gradle
+
+      - name: Build release APK
+        env:
+          KS_PASS: ${{ secrets.KEYSTORE_PASS }}
+        run: gradle :app:assembleRelease --no-daemon --stacktrace
+
+      - name: Verify signature and manifest
+        run: |
+          set -e
+          APK=app/build/outputs/apk/release/app-release.apk
+          ls -l "$APK"
+          BT=$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)
+          "$ANDROID_HOME/build-tools/$BT/apksigner" verify --verbose --print-certs "$APK" | tee apksigner.txt
+          "$ANDROID_HOME/build-tools/$BT/aapt2" dump badging "$APK" | tee badging.txt | head -12
+          "$ANDROID_HOME/build-tools/$BT/aapt2" dump permissions "$APK" | tee permissions.txt
+
+      - name: Copy APK
+        run: cp app/build/outputs/apk/release/app-release.apk Younes-1.0.apk
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: younes-apk
+          path: Younes-1.0.apk
